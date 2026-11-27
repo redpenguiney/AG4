@@ -14,8 +14,6 @@ class GameState {
 public:
 	GameState();
 
-	Chat chat;
-
 	void MakeGameplaySession();
 
 
@@ -27,9 +25,9 @@ public:
 	void MakeCreditsMenu();
 	void MakeModsMenu();
 
-	void MakeHostLoadingScreen();
+	void MakeHostLoadingScreen(std::string username);
 
-	void MakeClientLoadingScreen();
+	void MakeClientLoadingScreen(std::string username);
 
 	std::unique_ptr<GameplaySession> currentSession = nullptr;
 	std::shared_ptr<GuiElement> menuContainer = nullptr;

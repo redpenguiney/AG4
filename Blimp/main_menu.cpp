@@ -161,13 +161,11 @@ void GameState::MakeHostNewMenu() {
 			options[0]->ApplyText("Invalid port");
 		}
 		else {
-			chat.SetUsername(options[3]->text);
-
 			HostServerParams params;
 			params.port = port;
 			NetworkingEngine::Get().Host(params);
 
-			MakeHostLoadingScreen();
+			MakeHostLoadingScreen(options[3]->text);
 		}
 	});
 }
@@ -314,11 +312,10 @@ void GameState::MakeJoinMenu() {
 		MakeMainMenu();
 		});
 	makeButton("Connect", [this, options]() {
-		chat.SetUsername(options[2]->text);
 		NetworkingEngine::Get().TryJoin(ConnectionAttemptParams{
 		.ip = options[0]->text,
 			});
-		MakeClientLoadingScreen();
+		MakeClientLoadingScreen(options[2]->text);
 		});
 
 	
@@ -333,14 +330,15 @@ void GameState::MakeCreditsMenu() {
 void GameState::MakeModsMenu() {
 }
 
-void GameState::MakeHostLoadingScreen() {
+void GameState::MakeHostLoadingScreen(std::string username) {
 	menuContainer = nullptr;
 	menuEventConnections.clear();
 
 	MakeGameplaySession();
+	currentSession->SetUsername(username);
 }
 
-void GameState::MakeClientLoadingScreen() {
+void GameState::MakeClientLoadingScreen(std::string username) {
 	menuContainer = nullptr;
 	menuEventConnections.clear();
 
@@ -418,14 +416,15 @@ void GameState::MakeClientLoadingScreen() {
 		});
 	menuEventConnections.push_back(std::move(failconn));
 
-	auto connChange = NetworkingEngine::Get().onNetworkStateChange.Connect([this, status](NetworkingEngine*, NetworkState old, NetworkState now) {
+	auto connChange = NetworkingEngine::Get().onNetworkStateChange.Connect([this, status, username](NetworkingEngine*, NetworkState old, NetworkState now) {
 		if (old == NetworkState::ClientConnecting && now == NetworkState::Client) {
 			
 			menuContainer = nullptr;
 			menuEventConnections.clear();
 
-			chat.SetVisible(true);
 			MakeGameplaySession();
+			currentSession->SetUsername(username);
+
 		}
 		});
 	menuEventConnections.push_back(std::move(connChange));

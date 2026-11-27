@@ -2,6 +2,7 @@
 #include "networking_engine.hpp"
 #include <log.hpp>
 #include "ui_colors.hpp"
+#include "gameplay_session.hpp"
 
 void Chat::SetVisible(bool v) {
 	if (chatVisible == v) return;
@@ -15,7 +16,7 @@ void Chat::SetVisible(bool v) {
 	chatVisible = v;
 }
 
-Chat::Chat() {
+Chat::Chat(GameplaySession* s): session(s) {
 	networkStateConnection = NetworkingEngine::Get().onNetworkStateChange.Connect([this](NetworkingEngine*, NetworkState old, NetworkState now) {
 		OnNetworkStateChange(this, old, now);
 	});
@@ -24,32 +25,32 @@ Chat::Chat() {
 	SetVisible(false);
 }
 
-std::string Chat::GetUsername() const { 
-	return ourUsername; 
-}
-
-void Chat::SetUsername(std::string name)
-{
-	ourUsername = name;
-
-	if (NetworkingEngine::Get().IsReadyClient()) {
-		NetworkingEngine::Get().SendUserMessageToHost(CLIENT_TO_SERVER_USERNAME_IDENTIFICATION_CHANNEL, SendMessageParams(), ourUsername);
-	}
-}
+//std::string Chat::GetUsername() const { 
+//	return ourUsername; 
+//}
+//
+//void Chat::SetUsername(std::string name)
+//{
+//	ourUsername = name;
+//
+//	if (NetworkingEngine::Get().IsReadyClient()) {
+//		NetworkingEngine::Get().SendUserMessageToHost(USERNAME_IDENTIFICATION_CHANNEL, SendMessageParams(), ourUsername);
+//	}
+//}
 
 void Chat::SendMessage(std::string message) {
 	if (message.empty()) return;
 	if (message.back() == '\n') message.pop_back();
 
 	if (NetworkingEngine::Get().IsHost()) {
-		messages.push_back({ ourUsername, message });
+		messages.push_back({ session->GetLocalPlayerInfo().GetUsername(), message});
 		for (auto& p : NetworkingEngine::Get().GetPlayers()) {
 			if (p->IsLocalMachine()) continue;
-			NetworkingEngine::Get().SendUserMessageToClient<std::string, std::string>(p.get(), SERVER_TO_CLIENT_MESSAGING_CHANNEL, SendMessageParams(), ourUsername, message);
+			NetworkingEngine::Get().SendUserMessageToClient<std::string, std::string>(p.get(), SERVER_TO_CLIENT_MESSAGING_CHANNEL, SendMessageParams(), session->GetLocalPlayerInfo().GetUsername(), message);
 			DebugLogInfo("Sending to client w/ username ", usernames.contains(p.get()) ? usernames[p.get()] : std::string("UNKNOWN"));
 		}
 
-		AddUiForMessage(message, ourUsername);
+		AddUiForMessage(message, session->GetLocalPlayerInfo().GetUsername());
 	}
 	else if (NetworkingEngine::Get().IsReadyClient()) {
 		//messages.push_back({ ourUsername, message }); message won't appear until server sends it back to us
@@ -143,10 +144,10 @@ void Chat::OnNetworkStateChange(Chat* c, NetworkState old, NetworkState now)
 			c->usernames.erase(p);
 		}));
 
-		c->messageConnections.push_back(NetworkingEngine::Get().ConnectUserMessage<std::string>(CLIENT_TO_SERVER_USERNAME_IDENTIFICATION_CHANNEL, std::function<void(Player*, std::string)>([c](Player* from, std::string username) {
-			c->usernames[from] = username;
-			DebugLogInfo("PLAYER ", from->id, " IDENTIFIED AS ", username);
-		})));
+		//c->messageConnections.push_back(NetworkingEngine::Get().ConnectUserMessage<std::string>(USERNAME_IDENTIFICATION_CHANNEL, std::function<void(Player*, std::string)>([c](Player* from, std::string username) {
+			//c->usernames[from] = username;
+			//DebugLogInfo("PLAYER ", from->id, " IDENTIFIED AS ", username);
+		//})));
 
 		
 		c->messageConnections.push_back(NetworkingEngine::Get().ConnectUserMessage<std::string>(CLIENT_TO_SERVER_MESSAGING_CHANNEL, std::function<void(Player*, std::string)>([c](Player* from, std::string message) {
@@ -170,7 +171,7 @@ void Chat::OnNetworkStateChange(Chat* c, NetworkState old, NetworkState now)
 			})));
 	}
 	else if (now == NetworkState::Client) {
-		NetworkingEngine::Get().SendUserMessageToHost<std::string>(CLIENT_TO_SERVER_USERNAME_IDENTIFICATION_CHANNEL, SendMessageParams(), c->ourUsername);
+		//NetworkingEngine::Get().SendUserMessageToHost<std::string>(USERNAME_IDENTIFICATION_CHANNEL, SendMessageParams(), c->ourUsername);
 
 		c->messageConnections.push_back(NetworkingEngine::Get().ConnectUserMessage<std::string, std::string>(SERVER_TO_CLIENT_MESSAGING_CHANNEL, std::function<void(Player*, std::string, std::string)>([c](Player* from, std::string username, std::string message) {
 			DebugLogInfo("Recieved message from ", username, ": ", message);

@@ -1,11 +1,16 @@
 #include "networking_engine.hpp"
 #include <GameNetworkingSockets/steam/isteamnetworkingutils.h>
 
-enum SERVER_CLOSE_REASONS {
-    UNKNOWN = 0,
-    SERVER_SHUTDOWN = 1,
-
+enum class CONNECTION_CLOSE_REASON {
+    UNKNOWN = 1000,
+    SERVER_SHUTDOWN = 1001,
+    KICKED = 1002
 };
+
+void NetworkingEngine::KickPlayer(Player* who, bool flush) {
+    Assert(IsHost());
+    std::get<std::unique_ptr<Server>>(stateData)->KickPlayer(who, flush);
+}
 
 void Client::HandleRecievedMessage(SteamNetworkingMessage_t* message) {
     uint8_t* currentPacketPosition = reinterpret_cast<uint8_t*>(message->m_pData);
@@ -378,8 +383,18 @@ void Server::UpdateServer() {
 
 void Server::ShutdownServer() {
     for (auto& conn : connections) {
-        SteamNetworkingSockets()->CloseConnection(conn->connection, SERVER_SHUTDOWN, nullptr, false);
+        SteamNetworkingSockets()->CloseConnection(conn->connection, (int)CONNECTION_CLOSE_REASON::SERVER_SHUTDOWN, nullptr, false);
     }
+}
+
+void Server::KickPlayer(Player* who, bool flushMessagesFirst) {
+    for (auto& conn : connections) {
+        if (conn->connectee == who) {
+            SteamNetworkingSockets()->CloseConnection(conn->connection, (int)CONNECTION_CLOSE_REASON::KICKED, nullptr, flushMessagesFirst);
+            return;
+        }
+    }
+    DebugLogError("Attempt to kick player that did not exist (", who, ").");
 }
 
 void Server::HandleRecievedMessage(SteamNetworkingMessage_t* message, Player* sender) {

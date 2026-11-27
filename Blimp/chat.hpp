@@ -8,6 +8,7 @@
 #include <networking_engine.hpp>
 
 class Player;
+class GameplaySession;
 
 struct Message {
 	std::string sender;
@@ -15,10 +16,9 @@ struct Message {
 };
 
 // chat are we cooked
-// instantiate only once, before doing anything with the network.
+// Makes a ui the user can use to send messages to other players, run commands, or display log messages.
 class Chat {
 public:
-	constexpr static unsigned CLIENT_TO_SERVER_USERNAME_IDENTIFICATION_CHANNEL = 1000;
 	constexpr static unsigned CLIENT_TO_SERVER_MESSAGING_CHANNEL = 1001;
 	constexpr static unsigned SERVER_TO_CLIENT_MESSAGING_CHANNEL = 1002;
 
@@ -32,11 +32,8 @@ public:
 	// initially true
 	void SetVisible(bool v);
 
-	Chat();
+	Chat(GameplaySession* session);
 	~Chat() = default;
-
-	std::string GetUsername() const;
-	void SetUsername(std::string name);
 
 	Chat(const Chat&) = delete;
 
@@ -50,14 +47,14 @@ public:
 		// though, for clients there will still be a delay since the message must be sent to the server and then back to the client before it is received.
 	static inline Event<Chat, const Message&>& onMessageReceived = Event<Chat, const Message&>::New();
 private:
+	GameplaySession* const session;
+
 	int nMessagesLogged = 0;
 
 	bool chatVisible = true;
 
 	void BuildUi();
 	std::shared_ptr<GuiElement> GetMessageUiElement(const Message& m);
-
-	std::string ourUsername = "[you]";
 
 	static void OnNetworkStateChange(Chat* c, NetworkState oldState, NetworkState newState);
 

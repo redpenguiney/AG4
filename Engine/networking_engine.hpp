@@ -120,6 +120,10 @@ public:
 	// Local process termination before this is complete is fine but will leave server hanging until they timeout.
 	void Disconnect();
 
+	// server only, for obvious reasons.
+	// if you want the connector to know why they've been kicked, send a message first.
+	void KickPlayer(Player* who, bool flushMessagesFirst = true);
+
 	// state must be Offline. 
 	// Changes state to ClientConnecting. Never fails. Will fire onNetworkStateChange when connection attempt fails or succeeds.
 	// On success, state will be set to Client.
@@ -258,7 +262,11 @@ public:
 	~Server();
 
 	void UpdateServer();
+
+	// TODO; more graceful variant/option to flushMessagesFirst
 	void ShutdownServer();
+
+	void KickPlayer(Player* who, bool flushMessagesFirst);
 private:
 	HSteamListenSocket listenSocket;
 	std::vector<std::unique_ptr<ConnectionInfo>> connections;
@@ -288,10 +296,11 @@ private:
 
 
 // All given values must be serializable.
-// IsReadyClient() must be true.
+// IsClient() must be true, and if !params.reliable && !IsReadyClient() then nothing will be sent.
+// TODO: confirm that sending works for reliable packets when IsClient() but not IsReadyClient()
 template<typename ...Ts>
 inline void NetworkingEngine::SendUserMessageToHost(unsigned channel, SendMessageParams params, Ts ... v) {
-	Assert(IsReadyClient());
+	Assert(IsClient());
 
 	size_t size = (SerializedSize(v) + ...) + SerializedSize((uint8_t)PacketType::UserMessage) + SerializedSize(channel);
 	if (!params.reliable) Assert(size <= 1024);
