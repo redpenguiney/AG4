@@ -3,6 +3,7 @@
 #include <memory>
 #include <unordered_map>
 #include "component.hpp"
+#include <unordered_set>
 
 using TransformSyncId = uint32_t;
 class Player;
@@ -37,6 +38,10 @@ public:
 
 	void PrePhysics();
 	//void PostPhysics();
+
+	// players that no longer exist are removed automatically during PrePhysics()
+	// only considered on host; obviously client just sends to server
+	std::unordered_set<Player*> playersToSync;
 
 private:
 	friend class TransformSync;

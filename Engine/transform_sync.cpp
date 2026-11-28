@@ -140,6 +140,22 @@ void TransformSyncManager::PrePhysics() {
 		}
 	}
 
+	for (auto it = playersToSync.begin(); it != playersToSync.end();) {
+		bool playerValid = false;
+		for (auto& player : NetworkingEngine::Get().GetPlayers()) {
+			if (player.get() == *it) {
+				playerValid = true;
+				break;
+			}
+		}
+		if (!playerValid || *it == localPlayer) {
+			it = playersToSync.erase(it);
+		}
+		else {
+			it++;
+		}
+	}
+
 	size_t maxObjectsWeCouldSync = static_cast<size_t>((ALLOWED_SEND_RATE / sizeof(TransformSyncData)) * SYNC_RATE);
 	if (maxObjectsWeCouldSync > objectsToSend.size()) maxObjectsWeCouldSync = objectsToSend.size();
 	std::partial_sort(objectsToSend.begin(), objectsToSend.begin() + maxObjectsWeCouldSync, objectsToSend.end(), [](const TransformSync* a, const TransformSync* b) -> bool {
@@ -152,7 +168,10 @@ void TransformSyncManager::PrePhysics() {
 	for (auto& sync : objectsToSend) {
 		TransformSyncData toSend = sync->GetTransformSyncData();
 		if (localPlayer == serverPlayer) {
-			NetworkingEngine::Get().SendUserMessageToAllClients(PHYS_SYNC_DATA_CHANNEL, sendParams, toSend);
+			//NetworkingEngine::Get().SendUserMessageToAllClients(PHYS_SYNC_DATA_CHANNEL, sendParams, toSend);
+			for (auto& p : playersToSync) {
+				NetworkingEngine::Get().SendUserMessageToClient<TransformSyncData>(p, PHYS_SYNC_DATA_CHANNEL, sendParams, toSend);
+			}
 			//DebugLogInfo("Synced transform.");
 		}
 		else {

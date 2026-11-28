@@ -6,14 +6,18 @@
 #include "gui.hpp"
 #include <event.hpp>
 #include <networking_engine.hpp>
+#include "chat_commands.hpp"
 
 class Player;
+class PlayerInfo;
 class GameplaySession;
+class IChatCommand;
 
 struct Message {
 	std::string sender;
 	std::string content;
 };
+
 
 // chat are we cooked
 // Makes a ui the user can use to send messages to other players, run commands, or display log messages.
@@ -27,6 +31,8 @@ public:
 
 	// reposition as you see fit
 	std::shared_ptr<GuiElement> chatUiFrame;
+
+	std::vector<std::unique_ptr<IChatCommand>> commands;
 
 	// don't call before BuildUi()
 	// initially true
@@ -47,6 +53,9 @@ public:
 		// though, for clients there will still be a delay since the message must be sent to the server and then back to the client before it is received.
 	static inline Event<Chat, const Message&>& onMessageReceived = Event<Chat, const Message&>::New();
 private:
+	// returns true if the message was a command and was executed (even if incorrectly)
+	bool MaybeRunCommand(std::string message, PlayerInfo* sender);
+
 	GameplaySession* const session;
 
 	int nMessagesLogged = 0;
@@ -59,9 +68,6 @@ private:
 	static void OnNetworkStateChange(Chat* c, NetworkState oldState, NetworkState newState);
 
 	void AddUiForMessage(std::string& message, std::string sender);
-
-	// server only, on client the server tells us the username for each message
-	std::unordered_map<Player*, std::string> usernames;
 
 	std::vector<Connection> uiConnections;
 	std::vector<Connection> messageConnections;

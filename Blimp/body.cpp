@@ -100,6 +100,10 @@ void Body::SetPos(glm::dvec3 pos) {
 	collider->GetComponent<Hierarchy>()->Transform(pos, collider->Rotation(), collider->Scale());
 }
 
+glm::dvec3 Body::GetPos() const {
+	return collider->Position();
+}
+
 LocalPlayerController::LocalPlayerController() {
 	inputContext = std::move(InputStack::Get().PushContext());
 	inputConn = InputStack::onInput.Connect([this](InputContext*, InputObject input) {

@@ -64,7 +64,7 @@ public:
 	Body(std::unique_ptr<BodyController> controller, BodyCreateParams params);
 
 	void SetPos(glm::dvec3);
-
+	glm::dvec3 GetPos() const;
 private:
 	friend class LocalPlayerController;
 

@@ -3,6 +3,7 @@
 #include <log.hpp>
 #include "ui_colors.hpp"
 #include "gameplay_session.hpp"
+#include "chat_commands.hpp"
 
 void Chat::SetVisible(bool v) {
 	if (chatVisible == v) return;
@@ -16,13 +17,16 @@ void Chat::SetVisible(bool v) {
 	chatVisible = v;
 }
 
-Chat::Chat(GameplaySession* s): session(s) {
+Chat::Chat(GameplaySession* s): session(s), commands(LoadChatCommands()) {
 	networkStateConnection = NetworkingEngine::Get().onNetworkStateChange.Connect([this](NetworkingEngine*, NetworkState old, NetworkState now) {
 		OnNetworkStateChange(this, old, now);
 	});
 
 	BuildUi();
 	SetVisible(false);
+
+	// otherwise some events won't be connected until network state changes
+	OnNetworkStateChange(this, NetworkingEngine::Get().GetState(), NetworkingEngine::Get().GetState());
 }
 
 //std::string Chat::GetUsername() const { 
@@ -42,19 +46,30 @@ void Chat::SendMessage(std::string message) {
 	if (message.empty()) return;
 	if (message.back() == '\n') message.pop_back();
 
+	
+
 	if (NetworkingEngine::Get().IsHost()) {
+		if (MaybeRunCommand(message, &session->GetLocalPlayerInfo())) {
+			return;
+		}
+
 		messages.push_back({ session->GetLocalPlayerInfo().GetUsername(), message});
-		for (auto& p : NetworkingEngine::Get().GetPlayers()) {
-			if (p->IsLocalMachine()) continue;
-			NetworkingEngine::Get().SendUserMessageToClient<std::string, std::string>(p.get(), SERVER_TO_CLIENT_MESSAGING_CHANNEL, SendMessageParams(), session->GetLocalPlayerInfo().GetUsername(), message);
-			DebugLogInfo("Sending to client w/ username ", usernames.contains(p.get()) ? usernames[p.get()] : std::string("UNKNOWN"));
+		for (auto& [_, p] : session->GetPlayers()) {
+			if (p.GetPlayer()->IsLocalMachine()) continue;
+			NetworkingEngine::Get().SendUserMessageToClient<std::string, std::string>(p.GetPlayer(), SERVER_TO_CLIENT_MESSAGING_CHANNEL, SendMessageParams(), session->GetLocalPlayerInfo().GetUsername(), message);
+			DebugLogInfo("Sending to client w/ username ", p.GetUsername());
 		}
 
 		AddUiForMessage(message, session->GetLocalPlayerInfo().GetUsername());
 	}
 	else if (NetworkingEngine::Get().IsReadyClient()) {
+		if (MaybeRunCommand(message, &session->GetLocalPlayerInfo())) {
+			return;
+		}
+
 		//messages.push_back({ ourUsername, message }); message won't appear until server sends it back to us
 		NetworkingEngine::Get().SendUserMessageToHost<std::string>(CLIENT_TO_SERVER_MESSAGING_CHANNEL, SendMessageParams(), message);
+		DebugLogInfo("Sending to host w/ username ", session->GetLocalPlayerInfo().GetUsername());
 	}
 	else {
 		DebugLogError("Cannot send message while not connected to a server.");
@@ -63,6 +78,15 @@ void Chat::SendMessage(std::string message) {
 
 void Chat::LogMessage(std::string message) {
 	AddUiForMessage(message, "[System]");
+}
+
+bool Chat::MaybeRunCommand(std::string message, PlayerInfo* sender) {
+	for (auto& c : commands) {
+		if (c->TryExecute(session, message, sender)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void Chat::BuildUi() {
@@ -132,16 +156,14 @@ std::shared_ptr<GuiElement> Chat::GetMessageUiElement(const Message& m) {
 	return element;
 }
 
-void Chat::OnNetworkStateChange(Chat* c, NetworkState old, NetworkState now)
+void Chat::OnNetworkStateChange(Chat* c, NetworkState, NetworkState now)
 {
 	if (now == NetworkState::Offline) {
-		c->usernames.clear();
 		c->messageConnections.clear();
 	}
 	else if (now == NetworkState::Server) {
 		c->messageConnections.push_back(NetworkingEngine::Get().onPlayerRemoved.Connect([c](NetworkingEngine*, Player* p) { 
 			DebugLogInfo("PLAYER ", p->id, " DISCONNECTED");
-			c->usernames.erase(p);
 		}));
 
 		//c->messageConnections.push_back(NetworkingEngine::Get().ConnectUserMessage<std::string>(USERNAME_IDENTIFICATION_CHANNEL, std::function<void(Player*, std::string)>([c](Player* from, std::string username) {
@@ -151,20 +173,27 @@ void Chat::OnNetworkStateChange(Chat* c, NetworkState old, NetworkState now)
 
 		
 		c->messageConnections.push_back(NetworkingEngine::Get().ConnectUserMessage<std::string>(CLIENT_TO_SERVER_MESSAGING_CHANNEL, std::function<void(Player*, std::string)>([c](Player* from, std::string message) {
-			if (!c->usernames.contains(from)) {
-				DebugLogInfo("PLAYER ", from->id, " WITH UNKNOWN USERNAME SENT MESSAGE: ", message);
+			auto playerInfo = c->session->GetPlayerInfoForPlayer(from);
+			
+			if (!playerInfo) {
+				DebugLogInfo("PLAYER ", from->id, " WITHOUT AN INFO SENT MESSAGE: ", message);
 				return;
 			}
-			c->messages.push_back({ c->usernames[from], message });
 
-			c->AddUiForMessage(message, c->usernames[from]);
+			if (c->MaybeRunCommand(message, &c->session->GetLocalPlayerInfo())) {
+				return;
+			}
+
+			c->messages.push_back({ playerInfo->GetUsername(), message });
+
+			c->AddUiForMessage(message, playerInfo->GetUsername());
 
 			onMessageReceived.FireNow(c, c->messages.back());
 
 			// forward message to all other players
 			for (auto& p : NetworkingEngine::Get().GetPlayers()) {
 				if (/*p.get() == from ||*/ p->IsLocalMachine()) continue;
-				NetworkingEngine::Get().SendUserMessageToClient<std::string, std::string>(p.get(), SERVER_TO_CLIENT_MESSAGING_CHANNEL, SendMessageParams(), c->usernames[from], message);
+				NetworkingEngine::Get().SendUserMessageToClient<std::string, std::string>(p.get(), SERVER_TO_CLIENT_MESSAGING_CHANNEL, SendMessageParams(), playerInfo->GetUsername(), message);
 			}
 
 			DebugLogInfo("PLAYER ", from->id, " SENT MESSAGE: ", message);

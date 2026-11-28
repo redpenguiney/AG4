@@ -14,8 +14,10 @@ class GameState {
 public:
 	GameState();
 
-	void MakeGameplaySession();
+	void MakeGameplaySession(ClientInitializationData data);
+	void MakeGameplaySession(ServerInitializationData data);
 
+	void SharedGameplaySessionElements();
 
 	void MakeMainMenu();
 	void MakeHostNewMenu();
@@ -25,9 +27,9 @@ public:
 	void MakeCreditsMenu();
 	void MakeModsMenu();
 
-	void MakeHostLoadingScreen(std::string username);
+	void MakeHostLoadingScreen(ServerInitializationData params);
 
-	void MakeClientLoadingScreen(std::string username);
+	void MakeClientLoadingScreen(ClientJoinMessage joinAttemptData);
 
 	std::unique_ptr<GameplaySession> currentSession = nullptr;
 	std::shared_ptr<GuiElement> menuContainer = nullptr;

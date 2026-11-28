@@ -7,22 +7,53 @@
 
 GameState::GameState() {}
 
-void GameState::MakeGameplaySession() {
-	currentSession = std::make_unique<GameplaySession>(this);
+void GameState::MakeGameplaySession(ClientInitializationData data) {
 
+	currentSession = std::make_unique<GameplaySession>(this, data);
 
+	SharedGameplaySessionElements();
+
+}
+
+void GameState::MakeGameplaySession(ServerInitializationData data) {
+
+	currentSession = std::make_unique<GameplaySession>(this, data);
+
+	SharedGameplaySessionElements();
+
+}
+
+void GameState::SharedGameplaySessionElements()
+{
 	Mainloop::Get().physicsPaused = false;
 
 	for (auto& obj : BuildPit({ 0, -10, 0 }, { 100, 10, 100 }, 0.2f, 1.0f)) {
 		currentSession->staticObjects.emplace_back(obj);
 	}
-
 }
 
 GameplaySession::GameplaySession(GameState* state, const ClientInitializationData data) : GameplaySession(state) {
 	auto& NE = NetworkingEngine::Get();
 	
 	Assert(NE.IsClient());
+
+	localPlayerId = data.client.playerId;
+	PlayerInfo localPlayerInfo;
+	localPlayerInfo.id = localPlayerId;
+	localPlayerInfo.username = data.client.username;
+	localPlayerInfo.bodySyncId = data.client.syncId;
+	localPlayerInfo.player = NE.GetLocalMachinePlayer().get();
+	localPlayerInfo.body = MakeLocalBody(localPlayerInfo.bodySyncId);
+	players.emplace(localPlayerId, std::move(localPlayerInfo));
+
+	auto serverPlayerId = data.server.playerId;
+	PlayerInfo serverPlayerInfo;
+	serverPlayerInfo.id = serverPlayerId;
+	serverPlayerInfo.username = data.server.username;
+	serverPlayerInfo.bodySyncId = data.server.syncId;
+	serverPlayerInfo.player = NE.GetServerPlayer().get();
+	serverPlayerInfo.body = MakeRemoteBody(serverPlayerInfo.bodySyncId, serverPlayerInfo.player);
+	players.emplace(serverPlayerId, std::move(serverPlayerInfo));
 
 	connections.push_back(NE.ConnectUserMessage<std::vector<int>, std::vector<TransformSyncId>>(DECLARE_PLAYER_CHANNEL, std::function([&NE, this](Player* sender, std::vector<int> ids, std::vector<TransformSyncId> syncIds) {
 		std::unordered_set<int>  playersThatAreGoneNow;
@@ -74,24 +105,17 @@ GameplaySession::GameplaySession(GameState* state, const ServerInitializationDat
 	auto& NE = NetworkingEngine::Get();
 	Assert(NE.IsHost());
 
+	password = data.password;
+
 	// declare PlayerInfo for the local machine
 	localPlayerId = PlayerInfo::lastId++;
 	PlayerInfo localPlayerInfo;
 	localPlayerInfo.id = localPlayerId;
-	localPlayerInfo.username = data.username;
+	localPlayerInfo.username = data.serverUsername;
 	localPlayerInfo.bodySyncId = transformSyncIdProvider.GetId();
 	localPlayerInfo.player = NE.GetLocalMachinePlayer().get();
 	localPlayerInfo.body = MakeLocalBody(localPlayerInfo.bodySyncId);
 	players.emplace(localPlayerId, std::move(localPlayerInfo));
-
-	// TODO: for the love of god don't send plaintext passwords over the network
-	connections.push_back(NE.ConnectUserMessage <std::string, std::string> (CLIENT_INITIALIZATION_CHANNEL, std::function([&NE, this](Player* connectee, std::string connecteeUsername, std::string connecteePassword) {
-		if (password.has_value() && *password != connecteePassword) {
-			DebugLogInfo("Someone tried to join without the password. Kill them.");
-			NE.KickPlayer(connectee, "Incorrect password or no password was provided.");
-			return;
-		}
-	})));
 
 	auto declarePlayers = [&NE, this]() {
 		// get all players on the same page regarding who is online
@@ -119,17 +143,49 @@ GameplaySession::GameplaySession(GameState* state, const ServerInitializationDat
 		}
 		};
 
-	connections.push_back(NE.onPlayerAdded.Connect([this, declarePlayers](NetworkingEngine*, Player* newPlayer) {
-		int playerId = PlayerInfo::lastId++;
-		PlayerInfo newInfo;
-		newInfo.id = playerId;
-		newInfo.bodySyncId = transformSyncIdProvider.GetId();
-		newInfo.player = newPlayer;
-		players.emplace(playerId, std::move(newInfo));
-		chat.LogMessage(players[playerId].GetUsername() + " has connected.");
+	// TODO: for the love of god don't send plaintext passwords over the network
+	connections.push_back(NE.ConnectUserMessage <ClientJoinMessage> (CLIENT_INITIALIZATION_CHANNEL, std::function([&NE, this, declarePlayers](Player* connectee, ClientJoinMessage msg) {
+		if (password.has_value() && password != msg.password) {
+			DebugLogInfo("Someone tried to join without the password. Kill them.");
+			ServerJoinRequestResponse response;
+			response.reasonForRejection = "Incorrect password or no password was provided.";
+			NE.SendUserMessageToClient(connectee, CLIENT_INITIALIZATION_CHANNEL, SendMessageParams(), response);
+			NE.KickPlayer(connectee, "Incorrect password or no password was provided.");
+			return;
+		}
+		else {
+			int playerId = PlayerInfo::lastId++;
+			PlayerInfo newInfo;
+			newInfo.id = playerId;
+			newInfo.bodySyncId = transformSyncIdProvider.GetId();
+			newInfo.player = connectee;
+			newInfo.username = msg.clientUsername;
+			players.emplace(playerId, std::move(newInfo));
+			chat.LogMessage(players[playerId].GetUsername() + " has connected.");
 
-		declarePlayers();
-		players[playerId].body = MakeRemoteBody(players[playerId].bodySyncId, newPlayer);
+			ServerJoinRequestResponse response;
+			response.reasonForRejection = std::nullopt;
+
+			response.hostUsername = players.at(localPlayerId).GetUsername();
+			response.hostBodySyncId = players.at(localPlayerId).bodySyncId;
+			response.hostPlayerId = localPlayerId;
+			response.clientPlayerId = playerId;
+			response.clientBodySyncId = players[playerId].bodySyncId;
+
+			NE.SendUserMessageToClient(connectee, CLIENT_INITIALIZATION_CHANNEL, SendMessageParams(), response);
+			TransformSyncManager::Get().playersToSync.insert(connectee);
+
+			declarePlayers();
+			players[playerId].body = MakeRemoteBody(players[playerId].bodySyncId, connectee);
+
+			DebugLogInfo("WE LET THEM IN");
+		}
+	})));
+
+	connections.push_back(NE.onPlayerAdded.Connect([this](NetworkingEngine*, Player* newPlayer) {
+
+		DebugLogInfo("Someone has connected. Will they pass authentication?");
+
 		}));
 	connections.push_back(NE.onPlayerRemoved.Connect([this, declarePlayers](NetworkingEngine*, Player* playerThatLeft) {
 		int leftId = -1;
@@ -223,6 +279,22 @@ void GameplaySession::SetUsername(std::string name) {
 	}
 }
 
+const PlayerInfo* GameplaySession::GetPlayerInfoForPlayer(Player* player) const
+{
+	for (auto& [_, info] : players) {
+		if (info.player == player) return &info;
+	}
+	return nullptr;
+}
+
+const std::unordered_map<int, PlayerInfo>& GameplaySession::GetPlayers() const {
+	return players;
+}
+
+PlayerInfo& GameplaySession::GetLocalPlayerInfo() {
+	return players.at(localPlayerId);
+}
+
 std::unique_ptr<Body> GameplaySession::MakeLocalBody(TransformSyncId syncId) {
 	DebugLogInfo("Local body ", syncId, ": server = ", NetworkingEngine::Get().IsHost());
 	BodyCreateParams bp;
@@ -245,7 +317,19 @@ std::unique_ptr<Body> GameplaySession::MakeRemoteBody(TransformSyncId syncId, Pl
 	return std::unique_ptr<Body>(b);
 }
 
-std::string PlayerInfo::GetUsername() {
+std::string PlayerInfo::GetUsername() const {
 	return username + " (id " + std::to_string(id) + ")";
 	//return "Player_" + std::to_string(id);
+}
+
+Player* PlayerInfo::GetPlayer() const {
+	return player; 
+}
+
+bool PlayerInfo::CanExecuteCommands() const { 
+	return true; // TODO: have permissions system
+}
+
+Body* PlayerInfo::GetBody() const {
+	return body.get();
 }

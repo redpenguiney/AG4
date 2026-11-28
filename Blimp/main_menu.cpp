@@ -165,7 +165,10 @@ void GameState::MakeHostNewMenu() {
 			params.port = port;
 			NetworkingEngine::Get().Host(params);
 
-			MakeHostLoadingScreen(options[3]->text);
+			ServerInitializationData data;
+			data.password = options[1]->text;
+			data.serverUsername = options[3]->text;
+			MakeHostLoadingScreen(data);
 		}
 	});
 }
@@ -315,7 +318,12 @@ void GameState::MakeJoinMenu() {
 		NetworkingEngine::Get().TryJoin(ConnectionAttemptParams{
 		.ip = options[0]->text,
 			});
-		MakeClientLoadingScreen(options[2]->text);
+
+		ClientJoinMessage joinAttemptData;
+		joinAttemptData.clientUsername = options[2]->text;
+		joinAttemptData.password = options[1]->text;
+
+		MakeClientLoadingScreen(joinAttemptData);
 		});
 
 	
@@ -330,15 +338,14 @@ void GameState::MakeCreditsMenu() {
 void GameState::MakeModsMenu() {
 }
 
-void GameState::MakeHostLoadingScreen(std::string username) {
+void GameState::MakeHostLoadingScreen(ServerInitializationData params) {
 	menuContainer = nullptr;
 	menuEventConnections.clear();
 
-	MakeGameplaySession();
-	currentSession->SetUsername(username);
+	MakeGameplaySession(params);
 }
 
-void GameState::MakeClientLoadingScreen(std::string username) {
+void GameState::MakeClientLoadingScreen(ClientJoinMessage joinAttemptData) {
 	menuContainer = nullptr;
 	menuEventConnections.clear();
 
@@ -403,7 +410,7 @@ void GameState::MakeClientLoadingScreen(std::string username) {
 	auto failconn = NetworkingEngine::Get().onConnectionAttemptFailure.Connect([status](NetworkingEngine*, ConnectionFailureReason reason, std::optional<std::string> message) {
 		switch (reason) {
 			case ConnectionFailureReason::ConnectionRejectedByServer:
-				status->text = "Connection rejected by server:\n" + message.value_or("no further information.");
+				status->text = "Connection attempt rejected by server:\n" + message.value_or("no further information.");
 				status->RefreshText();
 				break;
 			case ConnectionFailureReason::Unknown:
@@ -416,22 +423,52 @@ void GameState::MakeClientLoadingScreen(std::string username) {
 		});
 	menuEventConnections.push_back(std::move(failconn));
 
-	auto connChange = NetworkingEngine::Get().onNetworkStateChange.Connect([this, status, username](NetworkingEngine*, NetworkState old, NetworkState now) {
+	auto connChange = NetworkingEngine::Get().onNetworkStateChange.Connect([this, status, joinAttemptData](NetworkingEngine* NE, NetworkState old, NetworkState now) {
 		if (old == NetworkState::ClientConnecting && now == NetworkState::Client) {
 			
-			menuContainer = nullptr;
-			menuEventConnections.clear();
+			//menuContainer = nullptr;
+			//menuEventConnections.clear();
 
-			MakeGameplaySession();
-			currentSession->SetUsername(username);
-
+			//MakeGameplaySession();
+			//currentSession->SetUsername(username);
+			status->text = "Trading names...";
+			status->RefreshText();
+			NE->SendUserMessageToHost<ClientJoinMessage>(GameplaySession::CLIENT_INITIALIZATION_CHANNEL, SendMessageParams(), joinAttemptData);
 		}
 		});
 	menuEventConnections.push_back(std::move(connChange));
+
+	menuEventConnections.push_back(NetworkingEngine::Get().ConnectUserMessage<ServerJoinRequestResponse>(GameplaySession::CLIENT_INITIALIZATION_CHANNEL, std::function([this, status, joinAttemptData](Player*, ServerJoinRequestResponse response) {
+		if (response.reasonForRejection.has_value()) {
+			status->text = "Join request rejected by server:\n" + response.reasonForRejection.value();
+			status->RefreshText();
+		}
+		else {
+			DebugLogInfo("Join request accepted by server. Initializing client gameplay session.");
+
+			ClientInitializationData data;
+			data.client = SerializedPlayerInfo{
+				.username = joinAttemptData.clientUsername,
+				.syncId = response.clientBodySyncId,
+				.playerId = response.clientPlayerId
+				
+			};
+			data.server = SerializedPlayerInfo{
+				.username = response.hostUsername,
+				.syncId = response.hostBodySyncId,
+				.playerId = response.hostPlayerId
+			};
+			menuContainer = nullptr;
+			menuEventConnections.clear();
+			MakeGameplaySession(data);
+		}
+		})));
+
+	
 }
 
 void GameState::MakeMainMenu() {
-	chat.SetVisible(false);
+	//chat.SetVisible(false);
 
 	menuContainer = nullptr;
 	menuEventConnections.clear();

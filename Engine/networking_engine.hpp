@@ -112,13 +112,15 @@ public:
 	
 	// state must be Server or ServerShuttingDown (does nothing in the latter case). 
 	// Changes state to ServerShuttingDown. Wait for onNetworkStateChange to fire with new state Offline before terminating process or rehosting/etc.
+	// 	TODO: SERVERSHUTTINGDOWN doesn't actually work, it immediately goes to Offline.
 	// Local process termination before this is complete is fine but will leave connected clients hanging until they timeout.
 	void ShutdownServer();
 
 	// state must be Client or ClientDisconnecting (does nothing in the latter case). 
 	// Changes state to ClientDisconnecting. Wait for onNetworkStateChange to fire with new state Offline before terminating process or calling TryJoin()/Host().
+	// TODO: CLIENTDISCONNECTING doesn't actually work, it immediately goes to Offline.
 	// Local process termination before this is complete is fine but will leave server hanging until they timeout.
-	void Disconnect();
+	void Disconnect(bool flushMessagesFirst = true);
 
 	// server only, for obvious reasons.
 	// if you want the connector to know why they've been kicked, send a message first.
@@ -283,7 +285,7 @@ public:
 	~Client();
 
 	void UpdateClient();
-	void Disconnect();
+	void Disconnect(bool flushMessagesFirst = true);
 private:
 	// connection to the remote server
 	std::unique_ptr<ConnectionInfo> connection;
@@ -355,6 +357,7 @@ inline void NetworkingEngine::SendUserMessageToClient(Player* toWho, unsigned ch
 	free(packet);
 
 	if (sockError != EResult::k_EResultOK) {
+		DebugLogError("Sockerror ", sockError);
 		throw std::runtime_error("Sockets were mad! " + std::to_string(sockError));
 	}
 }

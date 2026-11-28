@@ -9,6 +9,19 @@ enum class CONNECTION_CLOSE_REASON {
 
 void NetworkingEngine::KickPlayer(Player* who, bool flush) {
     Assert(IsHost());
+
+
+    for (int i = 0; i < players.size(); i++) {
+        if (players[i].get() == who) {
+            Assert(i != 0); // don't kick yourself
+
+            NetworkingEngine::Get().onPlayerRemoved.FireNow(this, who);
+
+            players[i] = players.back();
+			players.pop_back();
+			break;
+        }
+    }
     std::get<std::unique_ptr<Server>>(stateData)->KickPlayer(who, flush);
 }
 
@@ -261,17 +274,18 @@ void NetworkingEngine::ShutdownServer() {
     auto& serverInfo = std::get<std::unique_ptr<Server>>(stateData);
     serverInfo->ShutdownServer();
 
-	SetState(NetworkState::ServerShuttingDown);
+	SetState(NetworkState::Offline);
 }
 
-void NetworkingEngine::Disconnect() {
+void NetworkingEngine::Disconnect(bool flushMessagesFirst) {
     if (state == NetworkState::ClientDisconnecting) return;
     Assert(state == NetworkState::Client);
 
     auto& clientInfo = std::get<std::unique_ptr<Client>>(stateData);
-    clientInfo->Disconnect();
+    clientInfo->Disconnect(flushMessagesFirst);
 
-    SetState(NetworkState::ClientDisconnecting);
+    SetState(NetworkState::Offline);
+    stateData = std::monostate{};
 }
 
 void NetworkingEngine::TryJoin(ConnectionAttemptParams params) {
@@ -388,9 +402,13 @@ void Server::ShutdownServer() {
 }
 
 void Server::KickPlayer(Player* who, bool flushMessagesFirst) {
-    for (auto& conn : connections) {
+    for (int i = 0; i < connections.size(); i++) {
+        auto& conn = connections[i];
         if (conn->connectee == who) {
             SteamNetworkingSockets()->CloseConnection(conn->connection, (int)CONNECTION_CLOSE_REASON::KICKED, nullptr, flushMessagesFirst);
+            conn->connection = 0;
+			conn = std::move(connections.back());
+            connections.pop_back();
             return;
         }
     }
@@ -446,8 +464,10 @@ void Client::UpdateClient() {
     }
 }
 
-void Client::Disconnect() {
-    SteamNetworkingSockets()->CloseConnection(connection->connection, 0, nullptr, false);
+void Client::Disconnect(bool flushMessagesFirst) {
+    SteamNetworkingSockets()->CloseConnection(connection->connection, 0, nullptr, flushMessagesFirst);
+    connection->connection = 0;
+    connection = nullptr;
 }
 
 ConnectionInfo::ConnectionInfo(HSteamNetConnection conn): connection(conn), connectee(nullptr) { 
@@ -455,7 +475,7 @@ ConnectionInfo::ConnectionInfo(HSteamNetConnection conn): connection(conn), conn
 }
 
 ConnectionInfo::~ConnectionInfo() {
-    SteamNetworkingSockets()->CloseConnection(connection, 0, nullptr, false);
+    if (connection != 0) SteamNetworkingSockets()->CloseConnection(connection, 0, nullptr, false);
 }
 
 NetworkUserMessageConnection::~NetworkUserMessageConnection() {

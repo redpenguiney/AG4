@@ -20,6 +20,13 @@ struct is_vector : std::false_type {};
 template <class T>
 struct is_vector<std::vector<T>> : std::true_type {};
 
+template <class T>
+struct is_optional : std::false_type {};
+
+template <class T>
+struct is_optional<std::optional<T>> : std::true_type {};
+
+
 template<typename T>
 T Deserialize(uint8_t*& currentLocation, size_t& bytesRemaining) = delete;
 
@@ -158,6 +165,16 @@ inline T Deserialize(uint8_t*& currentLocation, size_t& bytesRemaining) {
 	return out;
 }
 
+template <typename T> requires is_optional<T>::value
+inline T Deserialize(uint8_t*& currentLocation, size_t& bytesRemaining) {
+	bool hasValue = Deserialize<bool>(currentLocation, bytesRemaining);
+	if (hasValue == false) return std::nullopt;
+	else {
+		return T(Deserialize<typename T::value_type>(currentLocation, bytesRemaining));
+	}
+}
+
+
 template <typename T>
 inline size_t SerializedSize(const T& v) {
 	return sizeof(v);
@@ -171,6 +188,16 @@ inline size_t SerializedSize(const std::string& v) {
 template <typename T>
 size_t SerializedSize(const std::vector<T>& v) {
 	return sizeof(size_t) + v.size() * sizeof(T);
+}
+
+template <typename T> requires is_optional<T>::value
+inline size_t SerializedSize(const T& val) {
+	if (val.has_value()) {
+		return SerializedSize<bool>(true) + SerializedSize(val.value());
+	}
+	else {
+		return SerializedSize<bool>(false);
+	}
 }
 
 // it is assumed that there is enough space to copy in because you should have allocated the buffer currentLocation resides in using a SerializedSize() fold expression or something
@@ -275,4 +302,15 @@ inline void Serialize(const T& val, uint8_t*& currentLocation) {
 	Serialize<size_t>(val.size(), currentLocation);
 	for (size_t i = 0; i < val.size(); i++)
 		Serialize<typename T::value_type>(val[i], currentLocation);
+}
+
+template <typename T> requires is_optional<T>::value
+inline void Serialize(const T& val, uint8_t*& currentLocation) {
+	if (val.has_value()) {
+		Serialize<bool>(true, currentLocation);
+		Serialize<typename T::value_type>(val.value(), currentLocation);
+	}
+	else {
+		Serialize<bool>(false, currentLocation);
+	}
 }
